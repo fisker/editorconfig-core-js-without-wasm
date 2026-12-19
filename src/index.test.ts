@@ -151,12 +151,16 @@ describe('parseFromFiles', () => {
   it('caches async', async () => {
     const cache = new Map();
     const cfg = await editorconfig.parseFromFiles(
-      target, Promise.resolve(configs2), {cache}
+      target,
+      Promise.resolve(configs2),
+      {cache}
     );
     expect(cfg).to.eql(expected);
     cache.size.should.be.eql(2);
     const cfg2 = await editorconfig.parseFromFiles(
-      target, Promise.resolve(configs2), {cache}
+      target,
+      Promise.resolve(configs2),
+      {cache}
     );
     expect(cfg2).to.eql(expected);
     cache.size.should.be.eql(2);
@@ -165,12 +169,16 @@ describe('parseFromFiles', () => {
   it('caches sync', () => {
     const cache = new Map();
     const cfg = editorconfig.parseFromFilesSync(
-      target, configs2, {cache}
+      target,
+      configs2,
+      {cache}
     );
     expect(cfg).to.eql(expected);
     cache.size.should.be.eql(2);
     const cfg2 = editorconfig.parseFromFilesSync(
-      target, configs2, {cache}
+      target,
+      configs2,
+      {cache}
     );
     expect(cfg2).to.eql(expected);
     cache.size.should.be.eql(2);
@@ -191,6 +199,42 @@ describe('parseFromFiles', () => {
     const escTarget = `${bogusPath}/app.js`;
     const cfg = editorconfig.parseFromFilesSync(escTarget, escConfigs);
     expect(cfg).to.eql(expected);
+  });
+});
+
+describe('root', () => {
+  const target = path.join(__dirname, 'app.js');
+
+  /**
+   * Parse with a child config holding the given root line and a parent
+   * config that sets indent_size.
+   *
+   * @param rootLine The `root = ...` line of the child config.
+   * @returns Properties found for the target file.
+   */
+  function parseWithRoot(rootLine: string): editorconfig.Props {
+    return editorconfig.parseFromFilesSync(target, [
+      {
+        name: path.join(__dirname, '.editorconfig'),
+        contents: Buffer.from(`${rootLine}\n[*]\nindent_style = space\n`),
+      },
+      {
+        name: path.join(__dirname, '..', '.editorconfig'),
+        contents: Buffer.from('[*]\nindent_size = 2\n'),
+      },
+    ]);
+  }
+
+  it('stops at `root = true` in any case', () => {
+    for (const value of ['true', 'TRUE', 'TrUe']) {
+      expect(parseWithRoot(`root = ${value}`)).to.not.have.property('indent_size');
+    }
+  });
+
+  it('keeps searching when root is not `true`', () => {
+    for (const value of ['false', 'FALSE', 'False', 'yes', '1']) {
+      expect(parseWithRoot(`root = ${value}`)).to.include({indent_size: 2});
+    }
   });
 });
 
@@ -315,6 +359,81 @@ indent_size = 3`));
 
     expect(matcher(path.join(__dirname, 'package.json'))).to.include({indent_size: 4});
     expect(matcher(path.join(__dirname, 'foo.json'))).to.include({indent_size: 3});
+  });
+
+  it('keeps an escaped `*` literal when another `*` follows it', () => {
+    const matcher = editorconfig.matcher({
+      root: __dirname,
+    }, Buffer.from(String.raw`
+[\**]
+indent_size = 4
+
+[a/\***]
+indent_size = 3
+`));
+
+    expect(matcher(path.join(__dirname, '*'))).to.include({indent_size: 4});
+    expect(matcher(path.join(__dirname, 'sub', '*x'))).to.include({indent_size: 4});
+    expect(matcher(path.join(__dirname, 'x'))).to.eql({});
+    expect(matcher(path.join(__dirname, 'a', '*b', 'c'))).to.include({indent_size: 3});
+    expect(matcher(path.join(__dirname, 'a', 'b'))).to.eql({});
+  });
+
+  it('keeps letter ranges literal', () => {
+    const matcher = editorconfig.matcher({
+      root: __dirname,
+    }, Buffer.from(`\
+[{a..c}]
+indent_size = 4
+
+[x{a..e..2}]
+indent_size = 3
+`));
+
+    expect(matcher(path.join(__dirname, '{a..c}'))).to.include({indent_size: 4});
+    expect(matcher(path.join(__dirname, 'b'))).to.eql({});
+    expect(matcher(path.join(__dirname, 'x{a..e..2}'))).to.include({indent_size: 3});
+    expect(matcher(path.join(__dirname, 'xc'))).to.eql({});
+  });
+
+  it('treats an empty {} as literal when something precedes it', () => {
+    const matcher = editorconfig.matcher({
+      root: __dirname,
+    }, Buffer.from(`\
+[{},b}.h]
+indent_size = 4
+
+[a/{},b}.h]
+indent_size = 3
+`));
+
+    expect(matcher(path.join(__dirname, '{},b}.h'))).to.include({indent_size: 4});
+    expect(matcher(path.join(__dirname, 'sub', '{},b}.h'))).to.include({indent_size: 4});
+    expect(matcher(path.join(__dirname, 'b.h'))).to.eql({});
+    expect(matcher(path.join(__dirname, 'a', '{},b}.h'))).to.include({indent_size: 3});
+    expect(matcher(path.join(__dirname, 'a', 'b.h'))).to.eql({});
+  });
+
+  it('parses known boolean values in any case', () => {
+    const matcher = editorconfig.matcher({
+      root: __dirname,
+    }, Buffer.from(`\
+[*]
+insert_final_newline = TRUE
+trim_trailing_whitespace = False
+indent_style = SPACE
+charset = NULL
+`));
+
+    expect(matcher(path.join(__dirname, 'index.js'))).to.eql(Object.assign(
+      Object.create(null),
+      {
+        insert_final_newline: true,
+        trim_trailing_whitespace: false,
+        indent_style: 'space',
+        charset: 'null',
+      }
+    ));
   });
 });
 

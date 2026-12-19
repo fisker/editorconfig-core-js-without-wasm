@@ -1,13 +1,13 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import * as semver from 'semver';
 
 import {Minimatch, escape} from 'minimatch';
 import {Buffer} from 'node:buffer';
 
 import {type SectionBody, type SectionName, parseBuffer} from './parse.ts';
+import {isLessThan} from 'verkit';
 
-const EDITORCONFIG_VERSION = '4.0.0';
+const EDITORCONFIG_VERSION = '4.0.3';
 const escapedSep = new RegExp(path.sep.replace(/\\/g, '\\\\'), 'g');
 const matchOptions = {matchBase: true, dot: true};
 
@@ -152,14 +152,14 @@ function getConfigFileNames(filepath: string, options: ParseOptions): string[] {
  * @param version Editorconfig version to enforce.
  * @returns The passed-in matches object, modified in place.
  */
-function processMatches(matches: Props, version: string): Props {
+function processMatches(matches: Props, version?: string): Props {
   // Set indent_size to 'tab' if indent_size is unspecified and
   // indent_style is set to 'tab'.
   if (
     'indent_style' in matches &&
     matches.indent_style === 'tab' &&
     !('indent_size' in matches) &&
-    (version === EDITORCONFIG_VERSION || semver.gte(version, '0.10.0'))
+    (version === EDITORCONFIG_VERSION || !(version && isLessThan(version, '0.10.0')))
   ) {
     matches.indent_size = 'tab';
   }
@@ -198,12 +198,30 @@ function buildFullGlob(pathPrefix: string, glob: string): Minimatch {
       break;
   }
   //
-  // braces_escaped_backslash2
-  // backslash_not_on_windows
-  glob = glob.replace(/\\\\/g, '\\\\\\\\');
-  //
   // star_star_over_separator{1,3,5,6,9,15}
-  glob = glob.replace(/\*\*/g, '{*,**/**/**}');
+  // Skip escaped characters, so that `\**` stays a literal `*` followed by `*`.
+  //
+  // An empty `{}` is literal.  Escape it, or brace expansion drops it when
+  // something precedes it in the path: `x/{},b}.h` expands to `x/}.h` and
+  // `x/b.h`, so `{},b}.h` never matches the file of that name.
+  glob = glob.replace(/\\.|\*\*|\{\}/g, m => {
+    switch (m) {
+      case '**':
+        return '{*,**/**/**}';
+      case '{}':
+        return '\\{\\}';
+      default:
+        return m;
+    }
+  });
+
+  // EditorConfig only has integer ranges, but brace expansion follows bash,
+  // which also expands letter ranges like `{a..c}`.  Keep those literal.
+  glob = glob.replace(/\\.|\{[^\\{},]*\}/g, m => (
+    /^\{[a-zA-Z]\.\.[a-zA-Z](?:\.\.-?\d+)?\}$/.test(m) ?
+      `\\{${m.slice(1, -1)}\\}` :
+      m
+  ));
 
   // NOT path.join.  Must stay in forward slashes.
   return new Minimatch(`${pathPrefix}/${glob}`, matchOptions);
@@ -223,13 +241,13 @@ function normalizeProps(options: SectionBody): Props {
     if (Object.prototype.hasOwnProperty.call(options, key)) {
       const value = options[key];
       const key2 = key.toLowerCase();
-      let value2: unknown = value;
-      if (knownProps.has(key2)) {
-        // All of the values for the known props are lowercase.
-        value2 = String(value).toLowerCase();
-      }
+      // All of the values for the known props are lowercase.
+      const str = knownProps.has(key2) ?
+        String(value).toLowerCase() :
+        String(value);
+      let value2: unknown = str;
       try {
-        value2 = JSON.parse(String(value));
+        value2 = JSON.parse(str);
       } catch (_e) {
         // Ignored
       }
@@ -237,7 +255,7 @@ function normalizeProps(options: SectionBody): Props {
         //
         // null and undefined are values specific to JSON (no special meaning
         // in editorconfig) & should just be returned as regular strings.
-        value2 = String(value);
+        value2 = str;
       }
       props[key2] = value2;
     }
@@ -334,7 +352,8 @@ function processFileContents(
     ]);
 
     res = {
-      root: Boolean(globbed[0][1].root), // Global section: globbed[0]
+      // Global section: globbed[0].  Only `true`, in any case, makes a root.
+      root: String(globbed[0][1].root).toLowerCase() === 'true',
       name: filepath,
       config: globbed,
     };
@@ -514,6 +533,7 @@ function opts(filepath: string, options: ParseOptions = {}): [
     {
       config: options.config || '.editorconfig',
       version: options.version || EDITORCONFIG_VERSION,
+      version: options.version,
       root: path.resolve(options.root || path.parse(resolvedFilePath).root),
       files: options.files,
       cache: options.cache,
@@ -572,7 +592,7 @@ function combine(
     unset(ret);
   }
 
-  return processMatches(ret, options.version as string);
+  return processMatches(ret, options.version);
 }
 
 /**
