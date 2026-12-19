@@ -33,7 +33,7 @@
   },
   "scripts": {
     "clean": "rimraf docs coverage lib CMakeCache.txt CMakeFiles/ Testing/ cmake_install.cmake CTestTestfile.cmake Makefile",
-    "docs": "typedoc",
+    "docs": "echo noop",
     "prebuild": "npm run clean",
     "build": "cmake . && tsc",
     "pretest": "npm run build && npm run lint",
