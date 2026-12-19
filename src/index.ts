@@ -532,7 +532,6 @@ function opts(filepath: string, options: ParseOptions = {}): [
     resolvedFilePath,
     {
       config: options.config || '.editorconfig',
-      version: options.version || EDITORCONFIG_VERSION,
       version: options.version,
       root: path.resolve(options.root || path.parse(resolvedFilePath).root),
       files: options.files,
