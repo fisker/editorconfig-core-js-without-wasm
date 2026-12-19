@@ -7,7 +7,6 @@ import {Buffer} from 'node:buffer';
 import {type SectionBody, type SectionName, parseBuffer} from './parse.ts';
 import {isLessThan} from 'verkit';
 
-const EDITORCONFIG_VERSION = '4.0.3';
 const escapedSep = new RegExp(path.sep.replace(/\\/g, '\\\\'), 'g');
 const matchOptions = {matchBase: true, dot: true};
 
@@ -159,7 +158,7 @@ function processMatches(matches: Props, version?: string): Props {
     'indent_style' in matches &&
     matches.indent_style === 'tab' &&
     !('indent_size' in matches) &&
-    (version === EDITORCONFIG_VERSION || !(version && isLessThan(version, '0.10.0')))
+    !(version && isLessThan(version, '0.10.0'))
   ) {
     matches.indent_size = 'tab';
   }
